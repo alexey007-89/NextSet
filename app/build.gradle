@@ -12,8 +12,8 @@ android {
         applicationId 'app.nextset.gym'
         minSdk 26
         targetSdk 34
-        versionCode 8
-        versionName '0.8'
+        versionCode 9
+        versionName '0.8.1'
     }
 
     // A side-by-side APK for phone testing; the normal app ID is unchanged.

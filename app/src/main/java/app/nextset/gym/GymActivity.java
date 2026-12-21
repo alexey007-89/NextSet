@@ -36,6 +36,8 @@ public final class GymActivity extends Activity {
     // A failed preference commit may still change Android's in-process snapshot.
     private static boolean migrationPendingRetry;
     private boolean dataBlocked;
+    private boolean resumed, interactedThisResume;
+    private String pendingUpdateName, pendingUpdateUrl;
     private SharedPreferences prefs;
     private SharedPreferences healthExports;
     private int requestedExport = -1;
@@ -168,13 +170,61 @@ public final class GymActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
+        interactedThisResume = false;
+        if (canOfferUpdate()) {
+            offerPendingUpdate();
+            UpdateCheck.launch(getApplicationContext(), this::receiveUpdate);
+        }
         if (timerAccess != null) accessButtons();
         handler.post(tick);
     }
 
     @Override protected void onPause() {
+        resumed = false;
         handler.removeCallbacks(tick);
         super.onPause();
+    }
+
+    private boolean canOfferUpdate() {
+        return resumed && !isFinishing() && !isDestroyed() && !dataBlocked
+                && page == 0 && sets != null && sets.length() == 0 && activePlan == null && started == 0
+                && setDraft == null;
+    }
+
+    private void receiveUpdate(String name, String releaseUrl) {
+        pendingUpdateName = name;
+        pendingUpdateUrl = releaseUrl;
+        offerPendingUpdate();
+    }
+
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        interactedThisResume = true;
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) offerPendingUpdate();
+    }
+
+    private void offerPendingUpdate() {
+        if (pendingUpdateUrl == null || interactedThisResume || !canOfferUpdate() || !hasWindowFocus()
+                || getCurrentFocus() instanceof EditText) return;
+        String name = pendingUpdateName;
+        String releaseUrl = pendingUpdateUrl;
+        pendingUpdateName = null;
+        pendingUpdateUrl = null;
+        new AlertDialog.Builder(this).setTitle("Доступна новая версия")
+                .setMessage("Next Set " + name + ". Открыть страницу обновления в браузере?")
+                .setPositiveButton("Открыть", (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl)));
+                    } catch (ActivityNotFoundException ignored) {
+                        Toast.makeText(this, "Не нашёл приложение для открытия страницы", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Позже", null).show();
     }
 
     @Override public void onBackPressed() {
@@ -365,30 +415,50 @@ public final class GymActivity extends Activity {
         search.setPadding(dp(14), dp(10), dp(14), dp(10));
         search.setBackground(background(FIELD));
         add(body, search, 8);
-        Spinner equipment = new Spinner(this);
-        String[] labels = {"Всё оборудование", "Штанга", "Гантели", "Блоки и тренажёры", "Собственный вес"};
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        equipment.setAdapter(adapter);
-        equipment.setContentDescription("Фильтр по оборудованию");
-        equipment.setMinimumHeight(dp(48));
-        add(body, equipment, 8);
+        Spinner equipment = filterSpinner("Оборудование",
+                new String[]{"Всё оборудование", "Штанга", "Гантели", "Блоки и тренажёры", "Собственный вес"});
+        MuscleGroup[] groups = MuscleGroup.values();
+        String[] muscleLabels = new String[groups.length];
+        for (int i = 0; i < groups.length; i++) muscleLabels[i] = groups[i].label;
+        Spinner muscles = filterSpinner("Мышцы", muscleLabels);
+        row(body, equipment, muscles);
         LinearLayout results = column();
         add(body, results, 0);
+        Runnable update = () -> {
+            int equipmentIndex = Math.max(0, equipment.getSelectedItemPosition());
+            MuscleGroup group = groups[Math.max(0, muscles.getSelectedItemPosition())];
+            Runnable reset = () -> {
+                if (equipmentIndex != 0 || group != MuscleGroup.ALL) {
+                    equipment.setSelection(0);
+                    muscles.setSelection(0);
+                } else {
+                    search.setText("");
+                }
+            };
+            catalogResults(results, search.getText().toString(), equipmentIndex, group, choosingForPlan, 30, reset);
+        };
         search.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-                catalogResults(results, s.toString(), equipment.getSelectedItemPosition(), choosingForPlan, 30);
-            }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { update.run(); }
             public void afterTextChanged(android.text.Editable value) {}
         });
-        equipment.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                catalogResults(results, search.getText().toString(), position, choosingForPlan, 30);
-            }
+        AdapterView.OnItemSelectedListener updateFilter = new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) { update.run(); }
             public void onNothingSelected(AdapterView<?> parent) {}
-        });
-        catalogResults(results, "", 0, choosingForPlan, 30);
+        };
+        equipment.setOnItemSelectedListener(updateFilter);
+        muscles.setOnItemSelectedListener(updateFilter);
+        update.run();
+    }
+
+    private Spinner filterSpinner(String description, String[] labels) {
+        Spinner spinner = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setContentDescription(description);
+        spinner.setMinimumHeight(dp(48));
+        return spinner;
     }
 
     private boolean matchEquipment(String details, int filter) {
@@ -402,7 +472,8 @@ public final class GymActivity extends Activity {
         }
     }
 
-    private void catalogResults(LinearLayout results, String query, int equipment, boolean choosingForPlan, int limit) {
+    private void catalogResults(LinearLayout results, String query, int equipment, MuscleGroup group,
+                                boolean choosingForPlan, int limit, Runnable reset) {
         results.removeAllViews();
         String filter = query.trim().toLowerCase(Locale.ROOT).replace('ё', 'е');
         TextView total = text("", 14, MUTED, false);
@@ -412,7 +483,8 @@ public final class GymActivity extends Activity {
             String id = exerciseCatalog.idAt(i);
             String[] exercise = exerciseCatalog.exercise(id);
             String keywords = (exercise[0] + " " + exercise[1]).toLowerCase(Locale.ROOT).replace('ё', 'е');
-            if (!keywords.contains(filter) || !matchEquipment(exercise[1], equipment)) continue;
+            if (!keywords.contains(filter) || !matchEquipment(exercise[1], equipment)
+                    || !exerciseCatalog.matchesMuscle(i, group)) continue;
             if (++matches > limit) continue;
             LinearLayout panel = card(results);
             add(panel, text(exercise[0], 17, TEXT, true), 3);
@@ -433,10 +505,18 @@ public final class GymActivity extends Activity {
                 }
             }, choosingForPlan ? "Добавить" : activePlan == null ? "Выбрать" : null));
         }
-        total.setText(matches == 0 ? "Упражнения не найдены"
-                : "Показано " + Math.min(limit, matches) + " из " + matches);
-        if (limit < matches) add(results, button("Показать ещё", false,
-                () -> catalogResults(results, query, equipment, choosingForPlan, limit + 30)), 8);
+        if (matches == 0) {
+            total.setText("Нет упражнений по этим условиям");
+            if (equipment != 0 || group != MuscleGroup.ALL) {
+                add(results, button("Сбросить фильтры", false, reset), 8);
+            } else if (!filter.isEmpty()) {
+                add(results, button("Очистить поиск", false, reset), 8);
+            }
+        } else {
+            total.setText("Показано " + Math.min(limit, matches) + " из " + matches);
+            if (limit < matches) add(results, button("Показать ещё", false,
+                    () -> catalogResults(results, query, equipment, group, choosingForPlan, limit + 30, reset)), 8);
+        }
     }
 
     private void exerciseDetails(String index) {
