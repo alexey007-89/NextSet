@@ -1,0 +1,30 @@
+name: Publish Next Set 0.8.1
+on:
+  push:
+    branches: [release-0.8.1]
+    paths: ['.github/workflows/publish-nextset-0.8.1.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: github.repository == 'alexey007-89/NextSet'
+    timeout-minutes: 5
+    steps:
+      - name: Publish the verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: alexey007-89/NextSet
+          ASSET_SHA256: aebe224ac1e82986a386ed00ff9ebdc1ca9b79d41f91d7ec67eb2df18d3421f0
+          ASSET_COMMIT: 5739a4fe5eb5a5e243c19076da2b64b2cf4e627e
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 2 -o NextSet-0.8.1.apk             "https://raw.githubusercontent.com/alexey007-89/NextSet/${ASSET_COMMIT}/stable/NextSet-0.8.1.apk"
+          printf '%s  %s\n' "$ASSET_SHA256" NextSet-0.8.1.apk | sha256sum --check
+          if gh release view v0.8.1 --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "v0.8.1 already exists; not overwriting it."
+            exit 0
+          fi
+          gh release create v0.8.1 NextSet-0.8.1.apk --repo "$GH_REPO" \
+            --target "$ASSET_COMMIT" --title "Next Set 0.8.1" \
+            --notes "Обновление обычного Next Set: фильтр по мышцам, черновик подхода, подсказки ввода и проверка новых версий. Установите поверх предыдущего обычного Next Set, не удаляя приложение."
