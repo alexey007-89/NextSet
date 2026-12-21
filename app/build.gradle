@@ -16,6 +16,17 @@ android {
         versionName '0.8'
     }
 
+    // A side-by-side APK for phone testing; the normal app ID is unchanged.
+    if (providers.gradleProperty('nextsetPreview').isPresent()) {
+        buildTypes {
+            debug {
+                applicationIdSuffix '.preview'
+                versionNameSuffix '-test'
+                resValue 'string', 'app_name', 'Next Set Тест'
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
