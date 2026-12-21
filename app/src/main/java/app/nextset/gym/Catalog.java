@@ -68,6 +68,7 @@ final class Catalog {
     private final JSONArray imported;
     private final String[][] entries;
     private final String[] ids;
+    private final int[] primaryGroups;
     private final Map<String, Integer> indices = new HashMap<>();
     private static final String[] UNKNOWN = {"Неизвестное упражнение", "Нет в каталоге", "—", ""};
     static final String DEFAULT_EXERCISE = "builtin:0";
@@ -85,14 +86,22 @@ final class Catalog {
         entries = new String[EXERCISES.length + imported.length()][];
         System.arraycopy(EXERCISES, 0, entries, 0, EXERCISES.length);
         ids = new String[entries.length];
+        primaryGroups = new int[entries.length];
         for (int i = 0; i < entries.length; i++) {
             if (i < EXERCISES.length) {
                 ids[i] = EXERCISES[i][4];
+                primaryGroups[i] = MuscleGroup.builtIn(entries[i][1]);
             } else {
                 entries[i] = importedExercise(i);
                 String sourceId = entry(i).optString("id");
                 if (sourceId.isEmpty()) throw new IllegalStateException("Exercise is missing its source ID");
                 ids[i] = "free:" + sourceId;
+                JSONArray primary = entry(i).optJSONArray("primaryMuscles");
+                if (primary != null) {
+                    for (int j = 0; j < primary.length(); j++) {
+                        primaryGroups[i] |= MuscleGroup.primary(primary.optString(j));
+                    }
+                }
             }
             if (indices.put(ids[i], i) != null) {
                 throw new IllegalStateException("Duplicate exercise ID: " + ids[i]);
@@ -101,6 +110,8 @@ final class Catalog {
     }
 
     int size() { return entries.length; }
+
+    boolean matchesMuscle(int index, MuscleGroup group) { return group.matches(primaryGroups[index]); }
 
     String idAt(int index) { return ids[index]; }
 
